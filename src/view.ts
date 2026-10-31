@@ -41,6 +41,7 @@ import {
   setDefaultCategory,
   editBudget,
   centsToInput,
+  localeForCurrency,
   fixedMonthlyIncome,
   monthPlan,
   incomeByMonth,
@@ -92,6 +93,8 @@ import {
 } from "./ledger";
 import { t } from "./i18n";
 import type { Strings } from "./i18n";
+import { groupByMonth, upcomingDividends } from "./dividends";
+import type { UpcomingDividend } from "./dividends";
 import { averagePrice, institutionOf, tickerOf } from "./quotes";
 import { IndexPoint, cdiReturn, ipcaReturn, monthlyReturns, periodReturn, portfolioIndex } from "./returns";
 
@@ -268,6 +271,26 @@ export class TrimlyView extends ItemView {
   /** `currency` defaults to the one in the settings. */
   private money(cents: number, currency?: string) {
     return this.plugin.settings.hideValues ? "••••••" : this.plugin.formatMoney(cents, currency);
+  }
+
+  private formatRate(rate: number): string {
+    if (this.plugin.settings.hideValues) return "••••••";
+    try {
+      return new Intl.NumberFormat(localeForCurrency("BRL", this.plugin.locale()), {
+        style: "currency",
+        currency: "BRL",
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 4,
+      }).format(rate);
+    } catch {
+      return `R$ ${rate.toFixed(4)}`;
+    }
+  }
+
+  private openSettings() {
+    const setting = (this.app as unknown as { setting?: { open: () => void; openTabById: (id: string) => void } }).setting;
+    setting?.open();
+    setting?.openTabById(this.plugin.manifest.id);
   }
 
   private signedMoney(cents: number, type: TxType, currency?: string) {
@@ -2262,60 +2285,169 @@ export class TrimlyView extends ItemView {
     if (payouts.length === 0) {
       const card = body.createDiv("trimly-card");
       this.empty(card, "coins", t.income.empty);
+    } else {
+      const today = todayISO();
+      const from = this.yearAgo();
+      const last12 = payouts.filter((m) => m.date > from && m.date <= today);
+      const total12 = last12.reduce((s, m) => s + m.amount, 0);
+      const thisMonth = monthOf(today);
+      const value = portfolioValue(ledger);
+
+      const summary = body.createDiv("trimly-summary-chips");
+      const chip = (label: string, text: string, cls = "") => {
+        const c = summary.createDiv(`trimly-summary-chip ${cls}`);
+        c.createDiv({ cls: "trimly-eyebrow", text: label });
+        c.createDiv({ cls: "trimly-summary-value", text });
+      };
+      chip(t.income.last12, `+${this.money(total12)}`, "is-income");
+      chip(t.income.monthlyAvg, this.money(Math.round(total12 / 12)));
+      chip(t.income.thisMonth, this.money(payouts.filter((m) => monthOf(m.date) === thisMonth).reduce((s, m) => s + m.amount, 0)));
+      chip(t.income.yield12, value > 0 ? this.pct((total12 / value) * 100, 2) : "—");
+
+      const chartCard = this.card(body, t.income.perMonth);
+      const byMonth = incomeByMonth(ledger, `${shiftMonth(thisMonth, -11)}-01`, today);
+      bars(
+        chartCard,
+        Array.from({ length: 12 }, (_, i) => shiftMonth(thisMonth, i - 11)).map((m) => ({
+          label: this.shortMonth(m),
+          value: byMonth.get(m) ?? 0,
+          current: m === thisMonth,
+        })),
+        (g) => `${g.label}: ${this.money(g.value)}`
+      );
+
+      const row = body.createDiv("trimly-grid");
+      const byAsset = this.card(row, t.income.byPosition);
+      const perAsset = new Map<string, number>();
+      for (const m of last12) perAsset.set(m.assetId, (perAsset.get(m.assetId) ?? 0) + m.amount);
+      if (perAsset.size === 0) this.empty(byAsset, "coins", t.income.nothing12);
+      for (const [assetId, amount] of [...perAsset.entries()].sort((a, b) => b[1] - a[1])) {
+        const a = ledger.investments.assets.find((x) => x.id === assetId);
+        const r = byAsset.createDiv("trimly-row");
+        if (a) {
+          r.addClass("is-clickable");
+          r.addEventListener("click", () => this.showAsset(a.id));
+        }
+        if (a) this.iconTile(r, ASSET_CLASS_ICONS[a.assetClass], ASSET_CLASS_COLORS[a.assetClass]);
+        const main = r.createDiv("trimly-row-main");
+        main.createDiv({ cls: "trimly-row-title", text: a?.name ?? "?" });
+        main.createDiv({ cls: "trimly-row-sub", text: t.income.share(this.pct((amount / total12) * 100, 0)) });
+        r.createDiv({ cls: "trimly-amount is-income", text: `+${this.money(amount)}` });
+      }
+
+      const recent = this.card(row, t.income.recent, { label: t.income.movementsLink, onClick: () => this.openMovements("income") });
+      const sorted = [...payouts].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8);
+      for (const m of sorted) this.movementRow(recent, ledger, m, true);
+    }
+
+    this.renderDividendSchedule(body, ledger);
+  }
+
+  private renderDividendSchedule(body: HTMLElement, ledger: Ledger) {
+    const wrap = body.createDiv("trimly-schedule-section");
+    wrap.createDiv({ cls: "trimly-section-title", text: t.income.scheduleTitle });
+
+    if (!ledger.brapi?.token) {
+      const card = wrap.createDiv("trimly-card");
+      this.empty(card, "coins", t.income.brapiTokenMissing, {
+        label: t.income.configureSettings,
+        onClick: () => this.openSettings(),
+      });
       return;
     }
+
     const today = todayISO();
-    const from = this.yearAgo();
-    const last12 = payouts.filter((m) => m.date > from && m.date <= today);
-    const total12 = last12.reduce((s, m) => s + m.amount, 0);
-    const thisMonth = monthOf(today);
-    const value = portfolioValue(ledger);
-
-    const summary = body.createDiv("trimly-summary-chips");
-    const chip = (label: string, text: string, cls = "") => {
-      const c = summary.createDiv(`trimly-summary-chip ${cls}`);
-      c.createDiv({ cls: "trimly-eyebrow", text: label });
-      c.createDiv({ cls: "trimly-summary-value", text });
-    };
-    chip(t.income.last12, `+${this.money(total12)}`, "is-income");
-    chip(t.income.monthlyAvg, this.money(Math.round(total12 / 12)));
-    chip(t.income.thisMonth, this.money(payouts.filter((m) => monthOf(m.date) === thisMonth).reduce((s, m) => s + m.amount, 0)));
-    chip(t.income.yield12, value > 0 ? this.pct((total12 / value) * 100, 2) : "—");
-
-    const chartCard = this.card(body, t.income.perMonth);
-    const byMonth = incomeByMonth(ledger, `${shiftMonth(thisMonth, -11)}-01`, today);
-    bars(
-      chartCard,
-      Array.from({ length: 12 }, (_, i) => shiftMonth(thisMonth, i - 11)).map((m) => ({
-        label: this.shortMonth(m),
-        value: byMonth.get(m) ?? 0,
-        current: m === thisMonth,
-      })),
-      (g) => `${g.label}: ${this.money(g.value)}`
-    );
-
-    const row = body.createDiv("trimly-grid");
-    const byAsset = this.card(row, t.income.byPosition);
-    const perAsset = new Map<string, number>();
-    for (const m of last12) perAsset.set(m.assetId, (perAsset.get(m.assetId) ?? 0) + m.amount);
-    if (perAsset.size === 0) this.empty(byAsset, "coins", t.income.nothing12);
-    for (const [assetId, amount] of [...perAsset.entries()].sort((a, b) => b[1] - a[1])) {
-      const a = ledger.investments.assets.find((x) => x.id === assetId);
-      const r = byAsset.createDiv("trimly-row");
-      if (a) {
-        r.addClass("is-clickable");
-        r.addEventListener("click", () => this.showAsset(a.id));
+    const items = upcomingDividends(ledger, today);
+    // the flag only hides the schedule when there is nothing to show
+    if (ledger.brapi.dividendsUnavailable && items.length === 0) {
+      const card = wrap.createDiv("trimly-card");
+      this.empty(card, "alert-circle", t.notices.dividendsUnavailable);
+      if (ledger.brapi.dividendsUpdate) {
+        card.createDiv({ cls: "trimly-muted trimly-card-foot", text: t.income.updatedAt(this.plugin.formatDateTime(ledger.brapi.dividendsUpdate)) });
       }
-      if (a) this.iconTile(r, ASSET_CLASS_ICONS[a.assetClass], ASSET_CLASS_COLORS[a.assetClass]);
-      const main = r.createDiv("trimly-row-main");
-      main.createDiv({ cls: "trimly-row-title", text: a?.name ?? "?" });
-      main.createDiv({ cls: "trimly-row-sub", text: t.income.share(this.pct((amount / total12) * 100, 0)) });
-      r.createDiv({ cls: "trimly-amount is-income", text: `+${this.money(amount)}` });
+      return;
     }
 
-    const recent = this.card(row, t.income.recent, { label: t.income.movementsLink, onClick: () => this.openMovements("income") });
-    const sorted = [...payouts].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8);
-    for (const m of sorted) this.movementRow(recent, ledger, m, true);
+    if (items.length === 0) {
+      const card = wrap.createDiv("trimly-card");
+      this.empty(card, "calendar", t.income.noDividends);
+      if (ledger.brapi.dividendsUpdate) {
+        card.createDiv({ cls: "trimly-muted trimly-card-foot", text: t.income.updatedAt(this.plugin.formatDateTime(ledger.brapi.dividendsUpdate)) });
+      }
+      return;
+    }
+
+    const months = groupByMonth(items);
+    for (const m of months) {
+      const day = wrap.createDiv("trimly-day");
+      const head = day.createDiv("trimly-day-head");
+      head.createSpan({ text: m.month ? this.monthLabel(m.month) : t.income.unscheduled });
+
+      const totalSpan = head.createSpan({ cls: "trimly-schedule-total" });
+      if (m.total > 0) {
+        totalSpan.createSpan({ cls: "is-income", text: `+${this.money(m.total)}` });
+      }
+      if (m.uncertainTotal > 0) {
+        const uText = m.total > 0 ? ` (${t.income.plusUncertain(this.money(m.uncertainTotal))})` : t.income.uncertainOnly(this.money(m.uncertainTotal));
+        totalSpan.createSpan({ cls: "trimly-muted", text: uText });
+      }
+      if (m.total === 0 && m.withoutTotal > 0) {
+        totalSpan.createSpan({ cls: "trimly-muted", text: m.uncertainTotal > 0 ? ` · ${t.income.withoutQuantity}` : t.income.withoutQuantity });
+      }
+
+      const group = day.createDiv("trimly-card trimly-day-card");
+      for (const item of m.items) {
+        this.dividendRow(group, ledger, item);
+      }
+    }
+
+    const footParts = [t.income.grossNote];
+    if (ledger.brapi?.dividendsUpdate) {
+      footParts.push(t.income.updatedAt(this.plugin.formatDateTime(ledger.brapi.dividendsUpdate)));
+    }
+    wrap.createDiv({ cls: "trimly-muted trimly-card-foot", text: footParts.join(" · ") });
+  }
+
+  private dividendRow(parent: HTMLElement, ledger: Ledger, item: UpcomingDividend) {
+    const row = parent.createDiv("trimly-row is-clickable");
+    row.addEventListener("click", () => this.showAsset(item.assetId));
+
+    const asset = ledger.investments.assets.find((a) => a.id === item.assetId);
+    if (asset) {
+      this.iconTile(row, ASSET_CLASS_ICONS[asset.assetClass], ASSET_CLASS_COLORS[asset.assetClass]);
+    } else {
+      this.iconTile(row, "coins", "var(--interactive-accent)");
+    }
+
+    const main = row.createDiv("trimly-row-main");
+    const titleText = item.name.toUpperCase().includes(item.ticker.toUpperCase())
+      ? item.name
+      : `${item.ticker} · ${item.name}`;
+    main.createDiv({ cls: "trimly-row-title", text: titleText });
+
+    const sub: string[] = [];
+    sub.push(t.labels.dividendType[item.label]);
+    sub.push(t.income.perShare(this.formatRate(item.ratePerShare)));
+    if (item.lastDatePrior) {
+      sub.push(t.income.dateCom(this.shortDate(item.lastDatePrior)));
+    }
+    if (item.paymentDate) {
+      if (item.paymentIsDeadline) {
+        sub.push(t.income.paymentDeadline(this.shortDate(item.paymentDate)));
+      } else {
+        sub.push(t.income.paymentDate(this.shortDate(item.paymentDate)));
+      }
+    } else {
+      sub.push(t.income.paymentUnannounced);
+    }
+    main.createDiv({ cls: "trimly-row-sub", text: sub.join(" · ") });
+
+    // a total that rounds to 0 cents shows no value rather than +R$ 0,00
+    if (item.total === undefined) {
+      row.createDiv({ cls: "trimly-amount trimly-muted", text: t.income.withoutQuantity });
+    } else if (item.total > 0) {
+      row.createDiv({ cls: "trimly-amount is-income", text: `+${this.money(item.total)}` });
+    }
   }
 
   private renderTargets(body: HTMLElement, ledger: Ledger) {

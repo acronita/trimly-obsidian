@@ -276,6 +276,25 @@ export interface Asset {
   institutionEdited?: boolean;
   /** last brapi quote, for positions with a B3 ticker */
   quote?: Quote;
+  /** announced and recent cash distributions (brapi), refreshed daily; see dividends.ts */
+  dividends?: DividendEvent[];
+}
+
+/** A cash distribution announced for a ticker. Amounts are gross (before income tax). */
+export interface DividendEvent {
+  label: "dividend" | "jcp" | "income";
+  /**
+   * gross cash per share in micro-reais, an integer (1 unit = R$ 0,000001 = 1/10_000 of a cent).
+   * Whole cents per share would lose too much on small payouts (R$ 0,018182 would become 2 cents).
+   * Total in cents = round(rate x quantity / 10_000).
+   */
+  rate: number;
+  /** last day owning the asset still earns it (YYYY-MM-DD) */
+  lastDatePrior?: string;
+  /** payment day (YYYY-MM-DD); absent while not announced */
+  paymentDate?: string;
+  /** `paymentDate` is only a deadline for paying, not the exact day */
+  paymentIsDeadline?: boolean;
 }
 
 /** Market quote of a ticker. */
@@ -359,6 +378,10 @@ export interface BrapiConfig {
   token: string;
   /** ISO timestamp of the last successful update */
   lastUpdate?: string;
+  /** ISO timestamp of the last dividend check (success or not), so it runs once a day */
+  dividendsUpdate?: string;
+  /** the last check found the brapi plan does not include dividends */
+  dividendsUnavailable?: boolean;
 }
 
 /** Public exchange rates for converting other currencies into `base`, the currency set in the settings. */

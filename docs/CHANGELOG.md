@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.18.0 — 2026-10-31
+
+- 2026-10-31 — Investments' income tab gets *Agenda de proventos* (upcoming dividends): the dividends,
+  JCP and income announced for the open positions, grouped by payment month, each with its gross
+  amount (rate × quantity). With a brapi token, Trimly fetches them once a day after the quotes, for
+  stocks and FIIs, sending only the tickers and a start date (new optional `dividends` on each asset,
+  `brapi.dividendsUpdate` and `brapi.dividendsUnavailable`; version unchanged). Amounts are gross,
+  before income tax. A payment known only by its deadline (*até dd/mm*) is listed but kept out of
+  the month's total. A brapi plan without dividends (403) is remembered and tried again the next day.
+  A round that fails transiently (network, 5xx, 429, 401) is not recorded, so the next unlock retries;
+  permanent failures (a 4xx for one ticker, an unreadable answer, a partial 403) are recorded and tried
+  again in 24 h, and what was already served is applied either way. Only a count and HTTP statuses are
+  logged, never tickers; the totals are estimates from the current position.
+  Why: the income tab only showed what was already paid, not what is announced for the coming months.
+  Files touched: `src/dividends.ts`, `src/brapi.ts`, `src/ledger.ts`, `src/main.ts`, `src/view.ts`,
+  `src/styles/index.css`, `src/i18n/pt-BR.ts`, `src/i18n/en.ts`, `test/dividends.test.ts`, `test/dividends-qa.test.ts`, `README.md`,
+  `docs/ARCHITECTURE.md`.
+
 ## 0.17.0 — 2026-10-30
 
 - 2026-10-30 — Planning shows whether spending and investing follow the plan, then what the month

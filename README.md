@@ -84,6 +84,12 @@ passphrase that never leaves your device.
 - **Quotes (optional)** — with a [brapi.dev](https://brapi.dev) token, stocks, real estate funds, ETFs and
   BDRs show their price, daily change and company name, and manual positions with a ticker and
   quantity follow the market.
+- **Upcoming dividends (optional)** — with a brapi token, the income tab of Investments shows the
+  *Agenda de proventos*: dividends, JCP and income announced for your open positions, grouped by
+  payment month, each with its gross amount (rate × quantity, before income tax). A payment known only
+  by a deadline is listed but kept out of the month's total. Dividend data needs a brapi.dev plan
+  that includes it; not every plan does, and this has not been confirmed for the free plan. When the
+  plan does not include dividends, Trimly says so and checks again the next day.
 - **Language** — Brazilian Portuguese by default, English in settings.
 - Amount input accepts `1234.56`, `1.234,56` or `1,234.56`; any ISO currency code (BRL by default).
 - **Other currencies** — accounts in another currency (e.g. a dollar account) and purchases made
@@ -109,7 +115,9 @@ passphrase that never leaves your device.
   from `api.bcb.gov.br` (Central Bank of Brazil); only the series and a date range are requested.
   Turn off *Compare with CDI and IPCA* in settings to stop it. With a brapi token, Trimly sends the
   tickers of your positions (nothing else) to `brapi.dev` to fetch quotes; the token is stored inside
-  the encrypted ledger. When an account or purchase is in another currency, Trimly fetches that day's
+  the encrypted ledger. With a brapi token and open positions, Trimly also asks `brapi.dev` for their
+  announced dividends, at most once a day after the quotes: only the tickers and a start date (30 days
+  back) are sent. When an account or purchase is in another currency, Trimly fetches that day's
   reference rates (European Central Bank data) from `api.frankfurter.dev`, at most once a day; only
   currency codes are sent.
 - **If you lose the passphrase, the data cannot be recovered.** Save it in a password manager.

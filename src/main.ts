@@ -1,8 +1,9 @@
 import { App, Notice, Plugin, PluginSettingTab, Setting, TFile } from "obsidian";
 import { SYNC_HISTORY_DAYS, SYNC_WINDOW_DAYS, applyBankData } from "./bank-sync";
-import { fetchQuotes } from "./brapi";
+import { fetchDividends, fetchQuotes } from "./brapi";
 import { InvalidEnvelopeError, WrongPassphraseError } from "./crypto";
 import { fetchBenchmarks } from "./bcb";
+import { applyDividends, dividendTickers, hasDividendTickers, dividendsStartDate } from "./dividends";
 import { fetchRates } from "./fx";
 import { LANGUAGES, LANGUAGE_NAMES, Language, setLanguage, t } from "./i18n";
 import { applyInvestments } from "./investment-sync";
@@ -54,6 +55,8 @@ export interface TrimlySettings {
 const AUTO_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Unlocking refreshes quotes only when the last update is older than this. */
 const QUOTES_INTERVAL_MS = 60 * 60 * 1000;
+/** Dividends are announced days apart: fetch them at most once a day. */
+const DIVIDENDS_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** While unlocked, obligation reminders are checked this often. */
 const REMINDER_INTERVAL_MS = 60 * 60 * 1000;
 /** After a failed benchmark fetch, wait this long before trying again. */
@@ -384,14 +387,16 @@ export default class TrimlyPlugin extends Plugin {
     // no snapshot = investments never synced (e.g. right after upgrading), so don't wait for the interval
     const bankDue = !!l.pluggy && (l.investments.snapshots.length === 0 || olderThan(l.pluggy.lastSync, AUTO_SYNC_INTERVAL_MS));
     const quotesDue = !!l.brapi && olderThan(l.brapi.lastUpdate, QUOTES_INTERVAL_MS);
-    if (bankDue || quotesDue) void this.sync(true, bankDue);
+    const dividendsDue = !!l.brapi && olderThan(l.brapi.dividendsUpdate, DIVIDENDS_INTERVAL_MS) && hasDividendTickers(l);
+    // dividends alone never force a quote round: quotes keep their own hourly interval
+    if (bankDue || quotesDue || dividendsDue) void this.sync(true, bankDue, bankDue || quotesDue);
   }
 
   /**
    * Pull bank data from Pluggy (when `bank`) and then quotes from brapi, for
    * whichever is set up. `quiet` skips the notices when nothing changed.
    */
-  sync(quiet = false, bank = true): Promise<void> {
+  sync(quiet = false, bank = true, quotes = true): Promise<void> {
     if (!this.syncing) {
       this.syncing = (async () => {
         if (!this.canSync()) {
@@ -399,7 +404,7 @@ export default class TrimlyPlugin extends Plugin {
           return;
         }
         if (bank && this.ledger?.pluggy) await this.syncBank(quiet);
-        if (this.ledger?.brapi) await this.refreshQuotes(quiet);
+        if (this.ledger?.brapi && (!quotes || (await this.refreshQuotes(quiet)))) await this.refreshDividends(quiet);
         // a sync can bring the first account or purchase in another currency
         await this.refreshRates();
       })().finally(() => {
@@ -460,16 +465,16 @@ export default class TrimlyPlugin extends Plugin {
   }
 
   /** Quote every open position with a B3 ticker. */
-  private async refreshQuotes(quiet: boolean) {
+  private async refreshQuotes(quiet: boolean): Promise<boolean> {
     const config = this.ledger?.brapi;
-    if (!config || !this.ledger) return;
+    if (!config || !this.ledger) return false;
     const tickers = quoteTickers(this.ledger);
     let result;
     try {
       result = tickers.length ? await fetchQuotes(config.token, tickers) : { quotes: [], errors: [] };
     } catch (e) {
       new Notice(t.notices.quotesFailed((e as Error).message));
-      return;
+      return false;
     }
     const now = new Date();
     let changed = 0;
@@ -479,6 +484,39 @@ export default class TrimlyPlugin extends Plugin {
     });
     if (!quiet && changed) new Notice(t.notices.quotesUpdated(changed));
     if (result.errors.length) new Notice(t.notices.quotesFailed(result.errors.join("; ")));
+    return true;
+  }
+
+  /**
+   * Announced dividends of the open positions, at most once a day. Runs after
+   * quotes, so a failure here never affects them. 401/429 show Trimly's own
+   * messages (brapiRejected / brapiLimit); a plan without dividends is
+   * remembered and retried tomorrow. A round with a transient failure (network,
+   * 5xx, 429, 401) is not recorded, so the next unlock tries again; permanent
+   * ones (a 4xx for a ticker, an unreadable answer) are recorded and retried
+   * tomorrow. What was served is applied either way. `quiet` hides the notice.
+   */
+  private async refreshDividends(quiet: boolean) {
+    const config = this.ledger?.brapi;
+    if (!config || !this.ledger || !olderThan(config.dividendsUpdate, DIVIDENDS_INTERVAL_MS)) return;
+    const { stocks, fiis } = dividendTickers(this.ledger);
+    if (!stocks.length && !fiis.length) return;
+    const now = new Date();
+    const today = todayISO(now);
+    const result = await fetchDividends(config.token, stocks, fiis, dividendsStartDate(today));
+    await this.mutate((l) => {
+      if (!l.brapi) return;
+      applyDividends(l, result.byTicker, today);
+      if (result.transient) return; // a flaky round says nothing about the plan: keep the flag and retry
+      l.brapi.dividendsUpdate = now.toISOString();
+      if (result.unavailable) l.brapi.dividendsUnavailable = true;
+      else delete l.brapi.dividendsUnavailable;
+    });
+    if (result.errors.length || result.stopped) {
+      // tickers are the portfolio and the detail comes from the server: log only the count and the HTTP statuses
+      console.warn(`Trimly: brapi dividends: ${result.errors.length} request(s) failed (HTTP ${[...new Set(result.errors.map((err) => err.status))].join(", ")})${result.stopped ? ", round stopped" : ""}`);
+      if (!quiet) new Notice(t.notices.dividendsFailed(result.stopped ?? result.errors.flatMap((err) => err.tickers).join(", ")));
+    }
   }
 
   /**

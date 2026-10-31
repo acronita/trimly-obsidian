@@ -933,6 +933,14 @@ button.trimly-add.is-icon {
   text-transform: capitalize;
   font-variant-numeric: tabular-nums;
 }
+.trimly-schedule-section {
+  margin-top: 20px;
+}
+.trimly-schedule-total {
+  text-transform: none;
+  text-align: right;
+  white-space: nowrap;
+}
 .trimly-card.trimly-day-card {
   padding: 6px 18px;
   margin-bottom: 0;
