@@ -119,7 +119,8 @@ the closing day every month), and use the two days only for the months the bank 
 for; they take both days from the bank when blank, and their limit on every sync. When Pluggy
 says which bill a charge is on (Rico does), that wins over its date: fees posted on the closing
 day stay on the bill that closes, and later installments, dated on the purchase day, go on
-their own bill. A payment only counts when it is
+their own bill. An installment purchase made on or after the closing starts on the next bill, even
+when the bank gives the month that just closed (Rico does). A payment only counts when it is
 a transfer from another account into the card; a bill paid from a bank Trimly doesn't sync shows
 as income on the card and lowers the open bill instead. Turn it into a transfer from the paying
 account to fix that.
@@ -150,6 +151,11 @@ The last save wins. Avoid editing on two devices before a sync completes.
 Settings → *Exportar dados*, on desktop: everything as JSON, or transactions, positions and movements as CSV.
 The files are not encrypted and leave out the Pluggy credentials and the brapi token. Save them outside the
 vault, since vaults get synced. Trimly does not import them back: the real backup is the encrypted ledger.
+
+**A Tesouro bond shows "O banco parou de informar". What does it mean?**
+The bank sync stopped reporting it, or reported it zeroed, with no redemption. Trimly keeps it open at its last value
+and prices it daily by Tesouro Transparente. If you did redeem it, open it and use *Encerrar posição*. When the bank
+reports it again, it goes back to syncing on its own.
 
 **A sync zeroed or closed positions I still hold. How do I put them back?**
 At [investidor.b3.com.br](https://investidor.b3.com.br), download the position report (*Posição*) in Excel, then use
