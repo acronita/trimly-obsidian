@@ -228,6 +228,41 @@ test("synced charges go on the bill the bank says, whatever their date (Rico)", 
   assert.equal(bill(-3).total, 189_51);
 });
 
+test("an installment purchase made once the month's bill closed starts on the next bill (Rico)", () => {
+  // Rico gives the purchase's month as the bill's even after that month's bill closed; the 1/6 then counted
+  // as owed on the closed bill, and the projected 2/6 took its place on the open one
+  const bills = (txs: [n: number, date: string][], billDates?: { close: string; due: string }[]) => {
+    const l = defaultLedger();
+    l.pluggy = { clientId: "id", clientSecret: "secret", itemIds: ["item"] };
+    l.accounts.push({ id: "rico", name: "Rico", type: "credit", openingBalance: 0, pluggyId: "p-rico", closingDay: 22, dueDay: 1, billDates });
+    const transactions = txs.map(
+      ([n, date]): PluggyTransaction => ({
+        id: `amazon-${n}`,
+        accountId: "p-rico",
+        date: `${date}T03:00:00.000Z`,
+        description: "AMAZON",
+        amount: 353.37,
+        type: "DEBIT",
+        status: "POSTED",
+        creditCardMetadata: { billForecastDate: "2026-12", installmentNumber: n, totalInstallments: 6, purchaseDate: `${date}T15:00:00.000Z` },
+      })
+    );
+    applyBankData(l, { accounts: [{ id: "p-rico", type: "CREDIT", name: "Rico", balance: 0 }], transactions, categories: [] }, "2026-10-01", "2027-01-01");
+    return [-1, 0, 1].map((offset) => {
+      const b = cardBill(l, "rico", "2027-01-01", offset);
+      return [b.total, b.planned];
+    });
+  };
+  const next = [[0, 0], [353_37, 0], [353_37, 353_37]];
+  assert.deepEqual(bills([[1, "2026-12-23"]]), next);
+  // the closing day itself is already the next bill's
+  assert.deepEqual(bills([[1, "2026-12-23"]], [{ close: "2026-12-23", due: "2027-01-01" }]), next);
+  // the 2/6, sent with the same purchase date and month, follows the 1/6
+  assert.deepEqual(bills([[1, "2026-12-23"], [2, "2026-12-23"]]), [[0, 0], [353_37, 0], [353_37, 0]]);
+  // bought before the closing, the month is right
+  assert.deepEqual(bills([[1, "2026-12-21"]]), [[353_37, 0], [353_37, 353_37], [353_37, 353_37]]);
+});
+
 test("banks that give each installment its own bill month (Nubank) are taken as they are", () => {
   // Nubank sends every installment ahead, PENDING, dated in its own cycle with its own bill month
   const l = defaultLedger();

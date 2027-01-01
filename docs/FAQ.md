@@ -119,7 +119,8 @@ the closing day every month), and use the two days only for the months the bank 
 for; they take both days from the bank when blank, and their limit on every sync. When Pluggy
 says which bill a charge is on (Rico does), that wins over its date: fees posted on the closing
 day stay on the bill that closes, and later installments, dated on the purchase day, go on
-their own bill. A payment only counts when it is
+their own bill. An installment purchase made on or after the closing starts on the next bill, even
+when the bank gives the month that just closed (Rico does). A payment only counts when it is
 a transfer from another account into the card; a bill paid from a bank Trimly doesn't sync shows
 as income on the card and lowers the open bill instead. Turn it into a transfer from the paying
 account to fix that.

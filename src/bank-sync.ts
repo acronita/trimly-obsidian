@@ -9,7 +9,7 @@
  *
  * Kept free of Obsidian imports so it can be unit tested in Node.
  */
-import { PORTFOLIO, accountBalance, convert, daysBetween, defaultCategoryKey, installmentFromDescription, newId, ruleCategory, shiftMonth } from "./ledger.ts";
+import { PORTFOLIO, accountBalance, closeIn, convert, daysBetween, defaultCategoryKey, installmentFromDescription, newId, ruleCategory, shiftMonth } from "./ledger.ts";
 import type { Account, AccountType, DefaultCategory, Ledger, Transaction, TxType } from "./ledger.ts";
 
 /** How far back each sync reconciles: synced transactions in it that Pluggy no longer returns are removed. */
@@ -386,12 +386,16 @@ export function applyBankData(ledger: Ledger, data: BankData, windowStart: strin
     const meta = t.creditCardMetadata;
     const forecast = meta?.billForecastDate?.slice(0, 7);
     const back = installment && installment.number > 1 && meta?.purchaseDate?.slice(0, 7) === forecast ? installment.number - 1 : 0;
-    const billMonth = onCard && forecast && /^\d{4}-\d{2}$/.test(forecast) ? shiftMonth(forecast, back) : undefined;
+    // Rico's month is the purchase's even once that month's bill closed: the 1st installment is then on the next bill
+    const date = t.date.slice(0, 10);
+    const [year, month] = date.split("-").map(Number);
+    const late = !!installment && date.slice(0, 7) === forecast && date >= closeIn(acc, year, month - 1);
+    const billMonth = onCard && forecast && /^\d{4}-\d{2}$/.test(forecast) ? shiftMonth(forecast, back + (late ? 1 : 0)) : undefined;
     legs.push({
       pid: t.id,
       accountId: acc.id,
       onCard,
-      date: t.date.slice(0, 10),
+      date,
       billMonth,
       cents: moneyIn ? charged : -charged,
       original: foreign ? { currency: t.currencyCode!, amount: cents(t.amount) } : undefined,
