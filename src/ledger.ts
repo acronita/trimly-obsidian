@@ -862,7 +862,7 @@ function closingIn(year: number, month: number, closingDay?: number): string {
  * The card's closing date in a month (0-based): the bank's own date when sync
  * brought that bill, otherwise the one its closing day gives.
  */
-function closeIn(acc: Account | undefined, year: number, month: number): string {
+export function closeIn(acc: Account | undefined, year: number, month: number): string {
   const fallback = closingIn(year, month, acc?.closingDay);
   return acc?.billDates?.find((b) => monthOf(b.close) === monthOf(fallback))?.close ?? fallback;
 }

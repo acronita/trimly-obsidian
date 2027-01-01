@@ -7,6 +7,15 @@
   key is kept. The 1.0.0 entry no longer lists *Várias carteiras*, removed in 0.35.0. Why: the release review found them
   out of date. Files touched: `README.md`, `docs/CHANGELOG.md`.
 
+## 1.13.1 — 2027-01-01
+
+- 2027-01-01 — A synced installment purchase made on or after the card's closing starts on the next bill, and its later
+  installments follow from there. Why: Rico gives the purchase's month as the bill's (`billForecastDate`) even after that
+  month's bill closed, so a 1/6 bought on Dec 23 showed as owed on the closed bill and the projected 2/6 repeated the
+  amount on the open one. In months the bank gives no closing date for, the card's closing day decides. Files touched:
+  `src/bank-sync.ts`, `src/ledger.ts`, `test/installments.test.ts`, `docs/FAQ.md`, `docs/CHANGELOG.md`, `package.json`,
+  `manifest.json`, `versions.json`.
+
 ## 1.13.0 — 2026-11-24
 
 - 2026-11-24 — A bank sync no longer closes a Tesouro Direto or fixed income position on its own word. When the bank
